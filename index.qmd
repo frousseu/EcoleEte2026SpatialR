@@ -1,0 +1,571 @@
+---
+title: "Manipulation d'objets spatiaux en R"
+subtitle: "`sf`, `terra`, projections, opérations spatiales et cartographie"
+author: "Claire-Cécile Juhasz"
+date: "2026-08-27"
+lang: fr
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    toc-location: left
+    toc-title: "Sommaire"
+    number-sections: false
+    code-tools: true
+    code-copy: true
+    theme: cosmo
+    fig-width: 6
+    fig-height: 4
+    embed-resources: true
+  revealjs:
+    theme: simple
+    slide-level: 2
+    slide-number: true
+    scrollable: true
+    smaller: true
+    incremental: false
+    code-line-numbers: false
+    code-overflow: wrap
+    fig-width: 9
+    fig-height: 6
+    out-width: "80%"
+    progress: true
+    history: true
+    embed-resources: false
+execute:
+  echo: true
+  warning: false
+  message: false
+  cache: true
+knitr:
+  opts_chunk:
+    comment: "##"
+    collapse: false
+    out.width: "80%"
+    fig.align: "center"
+---
+
+# Introduction
+
+## Deux formats, un seul fichier
+
+Ce document se compile de deux façons :
+
+- **Site web** (document défilant avec sommaire) :
+  `quarto render index.qmd --to html`
+- **Diapos** (chaque titre `##` devient une diapo) :
+  `quarto render index.qmd --to revealjs`
+
+`quarto render index.qmd` (sans `--to`) produit les deux.
+
+En mode diapos, les blocs de code longs sont défilables (`scrollable: true`).
+
+## Objectif de la présentation
+
+Introduction à la manipulation des **objets spatiaux** en R: lire, construire, projeter, transformer, interroger et cartographier des données **vectorielles** et **matricielles**.
+
+Les deux paquets essentiels :
+
+- [`sf`](https://r-spatial.github.io/sf) — vecteurs : points, lignes, polygones, _shapefiles_, (`.shp`), _geopackages_ (`.gpkg`)
+- [`terra`](https://rspatial.github.io/terra/) — données matricielles (_rasters_) (grilles régulières de pixels)
+
+À noter que vous verrez parfois des références aux anciens paquets `sp`, `rgdal`, `rgeos` et `raster`. Ces derniers ont été entièrement remplacés par `sf` et `terra`.
+
+## Prérequis
+
+```{r prereqs, eval=FALSE}
+c(
+  "sf", "terra",        # coeur : vecteur + raster
+  "geodata", "rgbif",   # données à télécharger (frontières, occurrences)
+  "rmapshaper",         # simplification de polygones
+  "mapview", "leaflet",            # cartes interactives
+  "ggplot2", "tidyterra",  # cartographie
+  "dplyr" # manipulation
+) |> lapply(library, character.only = TRUE) |> invisible()
+```
+
+Certains exemples téléchargent des données (limites administratives via `geodata`, occurrences via `rgbif`). Un seul jeu de données local est utilisé — un _shapefile_ de routes — disponible ici :
+[https://cdn.hebergix.com/fr/geospatialR/data/](https://cdn.hebergix.com/fr/geospatialR/data/)
+
+```{r datadir}
+# Adaptez ce chemin au dossier où se trouvent les données téléchargées
+datadir <- "data"
+```
+
+## Vecteur ou raster ?
+
+Deux grandes familles de données spatiales :
+
+- **Vectorielles** — des géométries discrètes (points, lignes, polygones) avec des attributs. *Exemples : occurrences d'espèces, routes, limites administratives.* → `sf`
+
+- **Matricielles (_raster_)** — une grille régulière de pixels, chaque pixel portant une valeur. *Exemples : élévation, température, couvert forestier.* → `terra`
+
+# Données vectorielles (`sf`)
+
+## Lire un fichier vectoriel
+
+La lecture se fait avec `st_read()`, qui reconnaît le format d'après l'extension (`.shp`, `.gpkg`, etc.).
+
+```{r routes, eval = FALSE, include = FALSE}
+library(sf)
+library(dplyr)
+
+#roads <- st_read(file.path(datadir, "carreteras.shp"))
+
+roads <- st_read(file.path(datadir, "ReseauRoutier_RTSS.gpkg")) |>
+  st_transform(6624) |>
+  group_by(num_route, des_clasf_, cod_clasf_) |>
+  summarise() |>
+  st_cast("MULTILINESTRING") |>
+  st_line_merge() |>
+  st_simplify(dTolerance = 1000, preserveTopology = FALSE) |>
+  st_cast("MULTILINESTRING") |>
+  st_transform(4326) |>
+  st_write("data/routes.gpkg", append =FALSE)
+
+
+```
+
+```{r read-vect}
+library(sf)
+library(dplyr)
+
+roads <- st_read(file.path(datadir, "routes.gpkg"))
+```
+
+
+## Qu'est-ce qu'un objet `sf` ?
+
+Un objet `sf` est essentiellement un `data.frame` auquel on a ajouté une **colonne de géométrie**.
+
+```{r sf-class}
+class(roads)
+head(roads)
+```
+
+## Presque un simple `data.frame`
+
+Sans la géométrie, ce sont des attributs ordinaires.
+
+```{r sf-df}
+head(as.data.frame(roads)[, 1:3])
+```
+
+On peut donc filtrer, trier et joindre un objet `sf` comme n'importe quel `data.frame`, la géométrie suivant automatiquement.
+
+## Visualiser la géométrie
+
+`plot()` possède une méthode pour les objets `sf`. `st_geometry()` isole la géométrie (sans les attributs) — utile pour vérifier que nos objets spatiaux correspondent à ce qui est attendu.
+
+```{r plot-geom, fig.width=6, fig.height=8}
+plot(st_geometry(roads), lwd = 0.5, axes = TRUE)
+```
+
+## Visualiser un attribut
+
+On peut également utiliser une colonne particulière pour visualiser les attributs:
+
+```{r plot-attr, fig.width=12, fig.height=8}
+plot(roads["des_clasf_"], lwd = 1, axes = TRUE, key.width = lcm(13))
+```
+
+## Construire un objet `sf` à partir d'un `data.frame`
+
+`st_as_sf()` transforme un `data.frame` en objet spatial.
+
+```{r reseau, eval = FALSE, include = FALSE}
+reseau <- st_read("data/coleo_sites.gpkg")
+reseau$lon <- st_coordinates(reseau)[, 1]
+reseau$lat <- st_coordinates(reseau)[, 2]
+write.csv(st_drop_geometry(reseau), "data/reseau.csv", row.names = FALSE)
+reseau <- read.csv("data/reseau.csv")
+```
+
+```{r build-sf}
+reseau <- read.csv("data/reseau.csv")
+reseau <- st_as_sf(reseau, coords = c("lon", "lat"), crs = 4326)
+reseau
+```
+
+Le code `4326` identifie le système géographique WGS84 (lon/lat). Nous y reviendrons.
+
+## Écrire des données
+
+Le **geopackage** (`.gpkg`) remplace de plus en plus le shapefile (`.shp`) : un seul fichier, pas de limite de longueur des noms de colonnes, pas d'éclatement en 4+ fichiers.
+
+```{r write-vect, eval=FALSE}
+st_write(roads, "roads.gpkg", append = FALSE) # append = FALSE écrase
+st_write(roads, "roads.shp",  append = FALSE)
+```
+
+## Carte interactive
+
+Le paquet [`mapview`](https://r-spatial.github.io/mapview/) produit une carte navigable, et on superpose des couches avec `+`.
+
+```{r mapview, out.width="100%", out.height=420}
+library(mapview)
+mapview(roads) + mapview(reseau)
+```
+
+# Systèmes de coordonnées (projections)
+
+## Qu'est-ce qu'un CRS ?
+
+Un **système de référence de coordonnées** (CRS, _Coordinate Reference System_) précise comment les nombres se rattachent à la surface de la Terre. On distingue :
+
+- **Géographique** — coordonnées sur une sphère/ellipsoïde, en degrés (lon/lat). *Ex. : WGS84 = EPSG:4326.*
+- **Projeté** — coordonnées sur un plan 2D, en mètres. *Ex. : Québec Lambert = EPSG:32198.*
+
+**Les mesures (distances, surfaces) doivent se faire en coordonnées projetées.** En lon/lat, les fonctions supposent souvent un plan cartésien et donnent des résultats erronés.
+
+## Codes EPSG utiles
+
+Chaque CRS porte un code **EPSG** ; voir [https://epsg.io/](https://epsg.io/).
+
+| EPSG | Système |
+|------|---------|
+| **4326** | WGS84 — lon/lat (GPS) |
+| **32198** | NAD83 / Québec Lambert (projeté, mètres) |
+| **26918** | NAD83 / UTM zone 18N |
+| **6622** | NAD83(CSRS)v2 / Québec Lambert |
+| **3979** | NAD83(CSRS) / Canada Atlas Lambert |
+
+## Consulter et assigner un CRS
+
+`st_crs()` lit ou **assigne** un CRS. Assigner ne *transforme pas* les coordonnées : cela ne fait qu'étiqueter des nombres déjà exprimés dans ce système.
+
+```{r crs-read}
+st_crs(reseau)$epsg          # code EPSG courant
+st_is_longlat(reseau)        # est-on en lon/lat ?
+```
+
+## Transformer un CRS
+
+`st_transform()` **reprojette** réellement les coordonnées vers un nouveau CRS.
+
+```{r crs-transform}
+reseau_proj <- st_transform(reseau, 32198)   # vers Québec Lambert (mètres)
+st_bbox(reseau)                            # emprise en degrés
+st_bbox(reseau_proj)                       # emprise en mètres
+```
+
+Règle mnémonique : **assigner** = « je déclare le système » ; **transformer** = « je recalcule les coordonnées ».
+
+## Exemple — occurrences GBIF (Trille rouge)
+
+Récupérons des occurrences du Trille rouge (*Trillium erectum*) au Québec avec [`rgbif`](https://docs.ropensci.org/rgbif/).
+
+```{r gbif, out.width="60%"}
+library(rgbif)
+
+occ <- occ_search(
+  scientificName = "Trillium erectum",
+  hasCoordinate = TRUE, country = "CA",
+  stateProvince = "Québec", limit = 3000
+)
+
+trille <- st_as_sf(occ$data,
+  coords = c("decimalLongitude", "decimalLatitude"), crs = 4326)
+
+plot(st_geometry(trille), pch = 16, cex = 0.5, axes = TRUE)
+```
+
+## Superposer plusieurs couches : même CRS !
+
+Pour tracer ou combiner plusieurs objets, ils doivent partager le même CRS. Récupérons les frontières du Canada avec [`geodata`](https://github.com/rspatial/geodata), simplifiées avec `rmapshaper::ms_simplify()`.
+
+```{r canada, out.width="70%"}
+library(geodata)
+library(rmapshaper)
+
+canada <- gadm(country = "CAN", level = 1, path = tempdir()) |>
+  st_as_sf() |>
+  ms_simplify(keep = 0.01)          # conserve 1 % des sommets, topologie préservée
+
+quebec <- canada[canada$NAME_1 == "Québec", ]
+
+# on ramène le Canada dans le CRS des occurrences avant de superposer
+plot(st_geometry(st_transform(quebec, st_crs(trille))), axes = TRUE)
+plot(st_geometry(trille), pch = 16, cex = 0.4, col = "forestgreen", add = TRUE)
+```
+
+## Une note sur la reprojection
+
+Reprojeter un **vecteur** est exact : les sommets sont recalculés sans perte. Ce n'est **pas** le cas des rasters (voir plus loin). D'où la règle : *quand un vecteur et un raster doivent partager un CRS, on transforme le vecteur, jamais le raster.*
+
+# Opérations spatiales
+
+## Préparer les données
+
+La plupart des opérations exigent un CRS **projeté** (`st_is_longlat()` doit renvoyer `FALSE`). On travaille donc en Québec Lambert (EPSG:32198).
+
+```{r ops-prep}
+trille <- st_transform(trille, 32198)
+quebec <- st_transform(quebec, 32198)
+st_is_longlat(trille)
+```
+
+## Intersection — quels points tombent dans un polygone ?
+
+Définissons une **zone d'étude** (un rectangle) et gardons les occurrences qui s'y trouvent.
+
+```{r intersect, out.width="65%"}
+zone <- st_bbox(c(xmin = -77, xmax = -74, ymin = 45.3, ymax = 46.5), crs = 4326) |>
+  st_as_sfc() |>
+  st_transform(32198)
+
+dedans <- lengths(st_intersects(trille, zone)) > 0
+
+plot(st_geometry(zone), axes = TRUE, border = "grey40")
+plot(st_geometry(trille[!dedans, ]), pch = 16, cex = 0.4, col = "blue", add = TRUE)
+plot(st_geometry(trille[ dedans, ]), pch = 16, cex = 0.4, col = "red",  add = TRUE)
+```
+
+## Version compacte
+
+Indexer un objet `sf` par un autre ne conserve que les géométries qui l'intersectent — plus concis que `st_intersects()`.
+
+```{r intersect-compact}
+trille_zone <- trille[zone, ]
+nrow(trille_zone)
+```
+
+## Opérations sur des points
+
+Quelques transformations courantes (valables aussi sur lignes et polygones).
+
+```{r point-ops, fig.width=7, fig.height=5, out.width="95%"}
+x <- trille_zone
+par(mfrow = c(2, 3), mar = c(0, 0, 1.5, 0))
+
+centro <- st_union(x) |> st_centroid()
+plot(st_geometry(x), main = "st_centroid"); plot(centro, col = "red", pch = 16, cex = 2, add = TRUE)
+
+conv <- st_union(x) |> st_convex_hull()
+plot(st_geometry(x), main = "st_convex_hull"); plot(conv, border = "red", add = TRUE)
+
+conc <- st_union(x) |> st_concave_hull(ratio = 0.3)
+plot(st_geometry(x), main = "st_concave_hull"); plot(conc, border = "red", add = TRUE)
+
+buf1 <- st_buffer(x, dist = 3000)
+plot(st_geometry(x), main = "st_buffer (chaque point)"); plot(st_geometry(buf1), border = "red", add = TRUE)
+
+bufA <- st_union(x) |> st_buffer(dist = 3000)
+plot(st_geometry(x), main = "st_buffer (union)"); plot(bufA, border = "red", add = TRUE)
+
+plot(st_geometry(x), main = "points"); plot(centro, col = "red", pch = 3, cex = 2, add = TRUE)
+```
+
+## Le rôle de `st_union()`
+
+`st_union()` **fusionne** les géométries. C'est ce qui distingue « une opération par entité » de « une opération sur l'ensemble ».
+
+```{r union}
+length(st_geometry(x))              # plusieurs points
+length(st_geometry(st_union(x)))    # un seul MULTIPOINT
+```
+
+## Opérations entre polygones
+
+Construisons deux tampons, puis appliquons les opérations ensemblistes classiques.
+
+```{r poly-ops, fig.width=7, fig.height=6, out.width="85%"}
+a <- st_buffer(x[10, ], dist = 5000)
+b <- st_buffer(x[25, ], dist = 3000)
+
+op <- c("st_intersection", "st_difference", "st_sym_difference", "st_union")
+lims <- st_bbox(st_union(a, b))
+par(mfrow = c(2, 2), mar = c(0, 0, 2, 0))
+
+for (f in op) {
+  plot(st_geometry(a), main = f, xlim = lims[c(1, 3)], ylim = lims[c(2, 4)])
+  plot(st_geometry(b), add = TRUE)
+  plot(st_geometry(get(f)(a, b)), col = "forestgreen", add = TRUE)
+}
+```
+
+## Mesurer distances et surfaces
+
+En CRS projeté, les résultats sont en mètres (et m²).
+
+```{r measure}
+d <- st_distance(x[1:5, ], st_union(x) |> st_centroid())
+round(as.numeric(d) / 1000, 1)            # distances au centroïde, en km
+
+st_area(a) |> as.numeric() |> (\(v) round(v / 1e6, 1))()  # surface en km²
+```
+
+## Exemple combiné — longueur de routes par tampon
+
+On enchaîne plusieurs opérations : semer des points aléatoires, en faire des tampons, puis mesurer la longueur de routes dans chacun.
+
+```{r roads-buffers, fig.width=7, fig.height=6, out.width="65%"}
+set.seed(1234)
+n <- 8
+emprise <- st_union(roads) |> st_convex_hull()
+tampons <- st_sample(emprise, n) |> st_buffer(dist = 10000)
+
+sections <- st_intersection(tampons, roads)   # portions de routes dans les tampons
+liens     <- st_intersects(tampons, sections)
+
+longueur <- sapply(liens, \(i) sum(st_length(sections[i])))
+
+plot(st_geometry(roads), col = "grey70", axes = TRUE)
+plot(tampons, border = "black", col = adjustcolor("grey", 0.2), add = TRUE)
+text(st_coordinates(st_centroid(st_sfc(tampons))),
+     labels = round(as.numeric(longueur) / 1000, 1), cex = 0.8)
+```
+
+# Données matricielles (`terra`)
+
+## Qu'est-ce qu'un raster ?
+
+Une grille régulière de pixels, chacun portant une valeur. `rast()` crée un raster de toutes pièces.
+
+```{r rast-build, out.width="70%"}
+library(terra)
+
+r <- rast(nrow = 120, ncol = 120,
+          ext = ext(-80, -60, 45, 62), crs = "EPSG:4326")
+values(r) <- runif(ncell(r))
+r
+plot(r)
+```
+
+## Lire et écrire
+
+`writeRaster()` écrit sur disque, `rast()` relit. `.tif` (GeoTIFF) est le format usuel.
+
+```{r rast-io, eval=FALSE}
+writeRaster(r, "rast.tif", overwrite = TRUE)
+r2 <- rast("rast.tif")
+```
+
+## Charger de vraies données — élévation du Canada
+
+`geodata::elevation_30s()` télécharge un modèle d'élévation.
+
+```{r elev, out.width="70%"}
+elev <- elevation_30s(country = "CAN", path = tempdir(), mask = TRUE)
+elev
+plot(elev)
+```
+
+## Agréger
+
+`aggregate()` réduit la résolution par un facteur donné (utile pour alléger l'affichage ou le calcul).
+
+```{r aggregate, out.width="70%"}
+ncell(elev)
+elev10 <- aggregate(elev, fact = 10, fun = "mean")
+ncell(elev10)
+```
+
+`merge()` (ou `mosaic()`) recolle plusieurs tuiles ; `crop()` et `mask()` restreignent l'emprise et la forme — voir ci-après.
+
+## Découper et masquer
+
+`crop()` restreint à l'**emprise** (rectangle) d'un objet ; `mask()` restreint à sa **forme** exacte. On peut combiner les deux.
+
+```{r crop-mask, out.width="70%"}
+elev_qc <- crop(elev, vect(quebec |> st_transform(4326)), mask = TRUE)
+plot(elev_qc)
+plot(st_geometry(quebec |> st_transform(4326)), add = TRUE)
+```
+
+## Extraire des valeurs sous des points
+
+`extract()` récupère la valeur du raster à l'emplacement de chaque géométrie. Le vecteur est ramené au CRS du raster (règle : on transforme le vecteur).
+
+```{r extract, out.width="60%"}
+pts_elev <- st_transform(trille_zone, crs(elev))
+vals <- extract(elev, pts_elev)
+head(vals)
+hist(vals[, 2], main = "", xlab = "Élévation (m)")
+```
+
+## Rasteriser des points
+
+`rasterize()` convertit des géométries en raster. Ici, chaque pixel compte le nombre d'occurrences qu'il contient.
+
+```{r rasterize, out.width="65%"}
+grille <- rast(resolution = 20000, ext = ext(trille), crs = crs(trille))
+compte <- rasterize(trille, grille, fun = "length", background = 0)
+compte[compte == 0] <- NA
+plot(compte)
+plot(st_geometry(st_transform(canada, st_crs(trille))), add = TRUE)
+```
+
+## Reclasser
+
+`classify()` regroupe des valeurs continues en classes.
+
+```{r reclass, out.width="70%"}
+seuils <- cbind(c(0, 200, 500, 1000), c(200, 500, 1000, 6000), 1:4)
+elev_cl <- classify(elev_qc, seuils)
+plot(elev_cl, col = terrain.colors(4))
+```
+
+## Attention — reprojeter un raster est destructeur
+
+Chaque reprojection d'un raster **rééchantillonne** les pixels : les valeurs d'origine sont recalculées et perdues.
+
+> **Règle d'or : transformez le CRS des vecteurs pour l'ajuster au raster, jamais l'inverse.**
+
+`project(raster, cible)` existe (`project(elev, r)`), mais réservez-le aux cas où c'est vraiment nécessaire.
+
+# Cartographie
+
+## `ggplot2` + `tidyterra`
+
+Pour des cartes statiques soignées : `geom_spatraster()` (rasters) et `geom_sf()` (vecteurs) se combinent, avec `coord_sf()` pour l'emprise.
+
+```{r ggplot, out.width="75%", fig.width=6, fig.height=5}
+library(ggplot2)
+library(tidyterra)
+
+ggplot() +
+  geom_spatraster(data = elev_qc) +
+  geom_sf(data = st_transform(trille_zone, 4326),
+          colour = "orange", size = 0.6, alpha = 0.7) +
+  scale_fill_hypso_c(na.value = NA) +
+  coord_sf(expand = FALSE) +
+  labs(fill = "Élévation (m)") +
+  theme_light()
+```
+
+## `mapview` — exploration rapide
+
+Déjà rencontré : idéal pour inspecter interactivement pendant l'analyse. La superposition se fait avec `+`.
+
+```{r mapview2, out.width="100%", out.height=420}
+mapview(quebec, alpha.regions = 0.1) +
+  mapview(st_transform(trille_zone, 4326), cex = 3, col.regions = "orange")
+```
+
+## `leaflet` — cartes interactives sur mesure
+
+Plus verbeux que `mapview`, mais contrôle total (fonds de carte, marqueurs, outils). `leaflet` attend du lon/lat (EPSG:4326).
+
+```{r leaflet, eval=FALSE}
+library(leaflet)
+
+leaflet(st_transform(trille_zone, 4326)) |>
+  addTiles() |>
+  addCircleMarkers(radius = 4, color = "orange", stroke = FALSE, fillOpacity = 0.7)
+```
+
+## Récapitulatif
+
+- **`sf`** — vecteurs : `st_read` / `st_as_sf` / `st_write`, la géométrie voyage avec un `data.frame`.
+- **CRS** — *assigner* (`st_crs`, étiqueter) ≠ *transformer* (`st_transform`, recalculer) ; mesurer en CRS **projeté**.
+- **Opérations** — `st_intersects`, `st_buffer`, `st_union`, `st_distance`, `st_area`, ensemblistes entre polygones.
+- **`terra`** — rasters : `rast`, `crop`/`mask`, `aggregate`, `extract`, `rasterize` ; ne reprojetez pas un raster sans raison.
+- **Cartographie** — `ggplot2` + `tidyterra` (statique), `mapview` / `leaflet` (interactif).
+
+## Pour aller plus loin
+
+- [rspatial.org](https://rspatial.org)
+- [Geocomputation with R](https://r.geocompx.org/)
+- [Spatial Data Science (`sf`/`stars`)](https://r-spatial.org/book/)
+- Le paquet [`stars`](https://r-spatial.github.io/stars/) — cubes de données spatio-temporelles (non couvert ici).
