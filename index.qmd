@@ -56,7 +56,7 @@ Ce document se compile de deux façons :
 - **Diapos** (chaque titre `##` devient une diapo) :
   `quarto render index.qmd --to revealjs`
 
-`quarto render index.qmd` (sans `--to`) produit les deux.
+`quarto render index.qmd` produit les deux.
 
 En mode diapos, les blocs de code longs sont défilables (`scrollable: true`).
 
@@ -114,6 +114,7 @@ library(dplyr)
 
 roads <- st_read(file.path(datadir, "ReseauRoutier_RTSS.gpkg")) |>
   st_transform(6624) |>
+  filter(des_clasf_ %in% c("Autoroute", "Nationale", "Régionale")) |> 
   group_by(num_route, des_clasf_, cod_clasf_) |>
   summarise() |>
   st_cast("MULTILINESTRING") |>
@@ -157,16 +158,16 @@ On peut donc filtrer, trier et joindre un objet `sf` comme n'importe quel `data.
 
 `plot()` possède une méthode pour les objets `sf`. `st_geometry()` isole la géométrie (sans les attributs) — utile pour vérifier que nos objets spatiaux correspondent à ce qui est attendu.
 
-```{r plot-geom, fig.width=6, fig.height=8}
-plot(st_geometry(roads), lwd = 0.5, axes = TRUE)
+```{r plot-geom, fig.width=8, fig.height=6}
+plot(st_geometry(roads), axes = TRUE)
 ```
 
 ## Visualiser un attribut
 
 On peut également utiliser une colonne particulière pour visualiser les attributs:
 
-```{r plot-attr, fig.width=12, fig.height=8}
-plot(roads["des_clasf_"], lwd = 1, axes = TRUE, key.width = lcm(13))
+```{r plot-attr, fig.width=12, fig.height=6}
+plot(roads["des_clasf_"], lwd = 1, axes = TRUE, key.width = lcm(4))
 ```
 
 ## Construire un objet `sf` à partir d'un `data.frame`
@@ -184,19 +185,19 @@ reseau <- read.csv("data/reseau.csv")
 ```{r build-sf}
 reseau <- read.csv("data/reseau.csv")
 reseau <- st_as_sf(reseau, coords = c("lon", "lat"), crs = 4326)
-reseau
+head(reseau)
 ```
 
 Le code `4326` identifie le système géographique WGS84 (lon/lat). Nous y reviendrons.
 
 ## Écrire des données
 
-Le **geopackage** (`.gpkg`) remplace de plus en plus le shapefile (`.shp`) : un seul fichier, pas de limite de longueur des noms de colonnes, pas d'éclatement en 4+ fichiers.
-
 ```{r write-vect, eval=FALSE}
-st_write(roads, "roads.gpkg", append = FALSE) # append = FALSE écrase
 st_write(roads, "roads.shp",  append = FALSE)
+st_write(roads, "roads.gpkg", append = FALSE) # append = FALSE écrase
 ```
+
+Le **geopackage** (`.gpkg`) remplace de plus en plus le shapefile (`.shp`) : un seul fichier, pas de limite de longueur des noms de colonnes, possibilité d'emmagasiner plusieurs jeux de données et plusieurs types de géométries, requête SQL, etc.
 
 ## Carte interactive
 
@@ -211,45 +212,47 @@ mapview(roads) + mapview(reseau)
 
 ## Qu'est-ce qu'un CRS ?
 
-Un **système de référence de coordonnées** (CRS, _Coordinate Reference System_) précise comment les nombres se rattachent à la surface de la Terre. On distingue :
+**Système de référence de coordonnées** (CRS, _Coordinate Reference System_): permet de relier des coordonnées à un endroit sur la surface du globe
 
 - **Géographique** — coordonnées sur une sphère/ellipsoïde, en degrés (lon/lat). *Ex. : WGS84 = EPSG:4326.*
 - **Projeté** — coordonnées sur un plan 2D, en mètres. *Ex. : Québec Lambert = EPSG:32198.*
 
-**Les mesures (distances, surfaces) doivent se faire en coordonnées projetées.** En lon/lat, les fonctions supposent souvent un plan cartésien et donnent des résultats erronés.
+On fait généralement les opérations spatiales en coordonnées projetées.
 
 ## Codes EPSG utiles
 
 Chaque CRS porte un code **EPSG** ; voir [https://epsg.io/](https://epsg.io/).
 
-| EPSG | Système |
-|------|---------|
-| **4326** | WGS84 — lon/lat (GPS) |
-| **32198** | NAD83 / Québec Lambert (projeté, mètres) |
-| **26918** | NAD83 / UTM zone 18N |
-| **6622** | NAD83(CSRS)v2 / Québec Lambert |
-| **3979** | NAD83(CSRS) / Canada Atlas Lambert |
+| EPSG | Système | Type |
+|------|---------|-------|
+| **4326** | WGS84 — lon/lat | géographique |
+| **32198** | NAD83 / Québec Lambert | projeté |
+| **26918** | NAD83 / UTM zone 18N | projeté |
+| **6622** | NAD83(CSRS)v2 / Québec Lambert | projeté |
+| **3979** | NAD83(CSRS) / Canada Atlas Lambert | projeté |
 
 ## Consulter et assigner un CRS
 
-`st_crs()` lit ou **assigne** un CRS. Assigner ne *transforme pas* les coordonnées : cela ne fait qu'étiqueter des nombres déjà exprimés dans ce système.
+`st_crs()` lit ou **assigne** un CRS. Assigner ne *transforme pas* les coordonnées : cela ne fait qu'assigner un CRS.
 
 ```{r crs-read}
 st_crs(reseau)$epsg          # code EPSG courant
-st_is_longlat(reseau)        # est-on en lon/lat ?
+st_is_longlat(reseau)        # est-on en en coordonées géographiques (lon/lat) ou projetées?
 ```
+
+En général, lorsqu'on crée un jeu de donnes spatial à partir d'un `data.frame`, on doit assigner un CRS.
 
 ## Transformer un CRS
 
-`st_transform()` **reprojette** réellement les coordonnées vers un nouveau CRS.
+`st_transform()` **reprojette** les coordonnées vers un nouveau CRS.
 
 ```{r crs-transform}
 reseau_proj <- st_transform(reseau, 32198)   # vers Québec Lambert (mètres)
-st_bbox(reseau)                            # emprise en degrés
-st_bbox(reseau_proj)                       # emprise en mètres
+st_bbox(reseau)                            # étendue en degrés
+st_bbox(reseau_proj)                       # étendue en mètres
 ```
 
-Règle mnémonique : **assigner** = « je déclare le système » ; **transformer** = « je recalcule les coordonnées ».
+`st_bbox`: Pour obtenir l'étendue un jeu de données (_bounding box_)
 
 ## Exemple — occurrences GBIF (Trille rouge)
 
@@ -272,32 +275,30 @@ plot(st_geometry(trille), pch = 16, cex = 0.5, axes = TRUE)
 
 ## Superposer plusieurs couches : même CRS !
 
-Pour tracer ou combiner plusieurs objets, ils doivent partager le même CRS. Récupérons les frontières du Canada avec [`geodata`](https://github.com/rspatial/geodata), simplifiées avec `rmapshaper::ms_simplify()`.
+Pour tracer ou combiner plusieurs objets, ils doivent partager le même CRS. Récupérons les frontières du Québec avec [`geodata`](https://github.com/rspatial/geodata), simplifiées avec `rmapshaper::ms_simplify()`.
 
 ```{r canada, out.width="70%"}
 library(geodata)
 library(rmapshaper)
 
-canada <- gadm(country = "CAN", level = 1, path = tempdir()) |>
-  st_as_sf() |>
+quebec <- gadm(country = "CAN", level = 1, path = tempdir()) |>
+  st_as_sf() |>                     # on convertit en objet sf
+  filter(NAME_1 == "Québec") |>     # on garde le Québec
   ms_simplify(keep = 0.01)          # conserve 1 % des sommets, topologie préservée
 
-quebec <- canada[canada$NAME_1 == "Québec", ]
 
 # on ramène le Canada dans le CRS des occurrences avant de superposer
 plot(st_geometry(st_transform(quebec, st_crs(trille))), axes = TRUE)
 plot(st_geometry(trille), pch = 16, cex = 0.4, col = "forestgreen", add = TRUE)
 ```
 
-## Une note sur la reprojection
 
-Reprojeter un **vecteur** est exact : les sommets sont recalculés sans perte. Ce n'est **pas** le cas des rasters (voir plus loin). D'où la règle : *quand un vecteur et un raster doivent partager un CRS, on transforme le vecteur, jamais le raster.*
 
 # Opérations spatiales
 
 ## Préparer les données
 
-La plupart des opérations exigent un CRS **projeté** (`st_is_longlat()` doit renvoyer `FALSE`). On travaille donc en Québec Lambert (EPSG:32198).
+La plupart des opérations exigent un CRS **projeté**. On travaille donc en Québec Lambert (EPSG:32198).
 
 ```{r ops-prep}
 trille <- st_transform(trille, 32198)
@@ -307,9 +308,11 @@ st_is_longlat(trille)
 
 ## Intersection — quels points tombent dans un polygone ?
 
-Définissons une **zone d'étude** (un rectangle) et gardons les occurrences qui s'y trouvent.
+Définissons une **zone d'étude** (un rectangle) et conservons les occurrences qui s'y trouvent.
 
 ```{r intersect, out.width="65%"}
+#| code-fold: true
+
 zone <- st_bbox(c(xmin = -77, xmax = -74, ymin = 45.3, ymax = 46.5), crs = 4326) |>
   st_as_sfc() |>
   st_transform(32198)
@@ -335,30 +338,32 @@ nrow(trille_zone)
 Quelques transformations courantes (valables aussi sur lignes et polygones).
 
 ```{r point-ops, fig.width=7, fig.height=5, out.width="95%"}
+#| code-fold: true
+
 x <- trille_zone
 par(mfrow = c(2, 3), mar = c(0, 0, 1.5, 0))
 
 centro <- st_union(x) |> st_centroid()
-plot(st_geometry(x), main = "st_centroid"); plot(centro, col = "red", pch = 16, cex = 2, add = TRUE)
+plot(st_geometry(x), main = "st_centroid(x)"); plot(centro, col = "red", pch = 16, cex = 2, add = TRUE)
 
 conv <- st_union(x) |> st_convex_hull()
-plot(st_geometry(x), main = "st_convex_hull"); plot(conv, border = "red", add = TRUE)
+plot(st_geometry(x), main = "st_convex_hull(x)"); plot(conv, border = "red", add = TRUE)
 
-conc <- st_union(x) |> st_concave_hull(ratio = 0.3)
-plot(st_geometry(x), main = "st_concave_hull"); plot(conc, border = "red", add = TRUE)
+conc <- st_union(x) |> st_concave_hull(ratio = 0.25)
+plot(st_geometry(x), main = "st_concave_hull(x)"); plot(conc, border = "red", add = TRUE)
 
-buf1 <- st_buffer(x, dist = 3000)
-plot(st_geometry(x), main = "st_buffer (chaque point)"); plot(st_geometry(buf1), border = "red", add = TRUE)
+buf1 <- st_buffer(x, dist = 10000)
+plot(st_geometry(x), main = "st_buffer(x) (chaque point)"); plot(st_geometry(buf1), border = "red", add = TRUE)
 
-bufA <- st_union(x) |> st_buffer(dist = 3000)
-plot(st_geometry(x), main = "st_buffer (union)"); plot(bufA, border = "red", add = TRUE)
+bufA <- st_union(x) |> st_buffer(dist = 10000)
+plot(st_geometry(x), main = "st_buffer(x) (union)"); plot(bufA, border = "red", add = TRUE)
 
-plot(st_geometry(x), main = "points"); plot(centro, col = "red", pch = 3, cex = 2, add = TRUE)
+plot(st_geometry(x), main = "st_as_sfc(st_bbox(x))"); plot(st_geometry(st_as_sfc(st_bbox(x))), border = "red", add = TRUE)
 ```
 
 ## Le rôle de `st_union()`
 
-`st_union()` **fusionne** les géométries. C'est ce qui distingue « une opération par entité » de « une opération sur l'ensemble ».
+`st_union()` permet de **fusionner** les géométries.
 
 ```{r union}
 length(st_geometry(x))              # plusieurs points
@@ -367,11 +372,13 @@ length(st_geometry(st_union(x)))    # un seul MULTIPOINT
 
 ## Opérations entre polygones
 
-Construisons deux tampons, puis appliquons les opérations ensemblistes classiques.
+Construisons deux zones tampons, puis appliquons qq opérations standards.
 
 ```{r poly-ops, fig.width=7, fig.height=6, out.width="85%"}
-a <- st_buffer(x[10, ], dist = 5000)
-b <- st_buffer(x[25, ], dist = 3000)
+#| code-fold: true
+
+a <- st_buffer(x[10, ], dist = 50000)
+b <- st_buffer(x[25, ], dist = 50000)
 
 op <- c("st_intersection", "st_difference", "st_sym_difference", "st_union")
 lims <- st_bbox(st_union(a, b))
@@ -386,7 +393,7 @@ for (f in op) {
 
 ## Mesurer distances et surfaces
 
-En CRS projeté, les résultats sont en mètres (et m²).
+En CRS projeté, les résultats sont généralement en mètres (et m²).
 
 ```{r measure}
 d <- st_distance(x[1:5, ], st_union(x) |> st_centroid())
@@ -395,25 +402,40 @@ round(as.numeric(d) / 1000, 1)            # distances au centroïde, en km
 st_area(a) |> as.numeric() |> (\(v) round(v / 1e6, 1))()  # surface en km²
 ```
 
-## Exemple combiné — longueur de routes par tampon
+## Exemple — longueur de routes pour chaque zone tampon
 
-On enchaîne plusieurs opérations : semer des points aléatoires, en faire des tampons, puis mesurer la longueur de routes dans chacun.
+On enchaîne plusieurs opérations : choisir des points aléatoires, transormer en zones tampons, puis mesurer la longueur de routes dans chacun.
 
-```{r roads-buffers, fig.width=7, fig.height=6, out.width="65%"}
-set.seed(1234)
-n <- 8
-emprise <- st_union(roads) |> st_convex_hull()
-tampons <- st_sample(emprise, n) |> st_buffer(dist = 10000)
+```{r roads-buffers, fig.width=12, fig.height=8, out.width="100%"}
+#| code-fold: true
 
-sections <- st_intersection(tampons, roads)   # portions de routes dans les tampons
-liens     <- st_intersects(tampons, sections)
 
-longueur <- sapply(liens, \(i) sum(st_length(sections[i])))
+set.seed(12345)
 
-plot(st_geometry(roads), col = "grey70", axes = TRUE)
-plot(tampons, border = "black", col = adjustcolor("grey", 0.2), add = TRUE)
-text(st_coordinates(st_centroid(st_sfc(tampons))),
-     labels = round(as.numeric(longueur) / 1000, 1), cex = 0.8)
+roads <- st_transform(roads, 32198)
+
+n <- 10
+
+buffers <- st_union(roads) |> 
+  st_convex_hull() |>
+  st_sample(n) |> 
+  st_buffer(dist = 100000)
+
+sections <- st_intersection(buffers, roads)   # portions de routes dans les tampons
+liens <- st_intersects(buffers, sections)
+
+
+par(mar=c(0, 0, 0, 0))
+plot(buffers, border = "black", col = adjustcolor("grey", 0.2))
+plot(st_geometry(roads), col = "grey70", add = TRUE)
+
+longueurs <- sapply(liens, \(i){
+  plot(st_geometry(sections[i]), col = "red", add = TRUE)
+  sum(st_length(sections[i]))
+})
+
+text(st_coordinates(st_centroid(st_sfc(buffers))),
+     labels = round(as.numeric(longueurs) / 1000, 1), cex = 2)
 ```
 
 # Données matricielles (`terra`)
@@ -493,7 +515,7 @@ grille <- rast(resolution = 20000, ext = ext(trille), crs = crs(trille))
 compte <- rasterize(trille, grille, fun = "length", background = 0)
 compte[compte == 0] <- NA
 plot(compte)
-plot(st_geometry(st_transform(canada, st_crs(trille))), add = TRUE)
+plot(st_geometry(st_transform(quebec, st_crs(trille))), add = TRUE)
 ```
 
 ## Reclasser
@@ -510,7 +532,7 @@ plot(elev_cl, col = terrain.colors(4))
 
 Chaque reprojection d'un raster **rééchantillonne** les pixels : les valeurs d'origine sont recalculées et perdues.
 
-> **Règle d'or : transformez le CRS des vecteurs pour l'ajuster au raster, jamais l'inverse.**
+> **Règle d'or : il est préférable de transformer le CRS des vecteurs pour l'adapter au raster, jamais l'inverse.**
 
 `project(raster, cible)` existe (`project(elev, r)`), mais réservez-le aux cas où c'est vraiment nécessaire.
 
